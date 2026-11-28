@@ -1,0 +1,147 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Anime Character Explorer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-white p-6">
+  <h1 class="text-3xl text-blue-400 font-bold text-center">Anime Character Explorer</h1>
+  <p class="text-gray-400 text-center my-3">Temukan karakter anime favoritmu</p>
+  <input id="search" placeholder="Cari karakter..." class="w-full p-3 rounded-lg bg-slate-800 my-5">
+  <p id="status" class="text-center text-gray-400 mb-5">Memuat...</p>
+  <div id="list" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-5"></div>
+  <div class="text-center mt-8">
+    <button id="more" onclick="load(true)" class="hidden bg-blue-600 px-6 py-3 rounded-lg">Muat Lebih Banyak</button>
+  </div>
+
+  <!-- Jendela detail karakter -->
+  <div id="modal" class="hidden fixed inset-0 bg-black/80 z-50 p-4 items-center justify-center" onclick="if(event.target===this)closeDetail()">
+    <div class="bg-slate-800 rounded-xl p-5 max-w-lg w-full max-h-[90vh] overflow-y-auto">
+      <button onclick="closeDetail()" class="float-right">✕</button>
+      <div id="detail" class="pt-6"></div>
+    </div>
+  </div>
+
+<script>
+const API = "https://graphql.anilist.co";
+let page = 1, word = "", timer, requestId = 0;
+
+// 1. Mengamankan teks dari API
+function safe(t) {
+  return String(t || "").replace(/[&<>"']/g, c =>
+    ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+// 2. Merapikan deskripsi dan membuat tautan aktif
+function formatDescription(t) {
+  return safe(t || "Deskripsi belum tersedia")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-purple-400 underline">$1</a>')
+    .replace(/~!([\s\S]*?)!~/g, '<span class="text-purple-300">$1</span>')
+    .replace(/__(.*?)__|\*\*(.*?)\*\*/g, "<b>$1$2</b>")
+    .replace(/~~(.*?)~~/g, "<del>$1</del>")
+    .replace(/\n/g, "<br>");
+}
+
+// 3. Mengirim permintaan ke AniList API
+async function api(query, variables = {}) {
+  const r = await fetch(API, {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({query, variables})
+  });
+  const d = await r.json();
+  if (!r.ok || d.errors) throw Error("API error");
+  return d.data;
+}
+
+// 4. Mengambil dan menampilkan karakter
+async function load(more = false) {
+  const term = word, id = ++requestId, p = more ? page : 1;
+  const list = document.getElementById("list");
+  if (!more) { page = 1; list.innerHTML = ""; }
+  document.getElementById("status").textContent = "Memuat karakter...";
+  const btn = document.getElementById("more");
+  btn.disabled = true;
+  try {
+    const d = await api(`query($page:Int,$search:String) {
+      Page(page:$page,perPage:50) {
+        pageInfo { hasNextPage }
+        characters(search:$search,sort:FAVOURITES_DESC) {
+          id name { full } image { large }
+        }
+      }
+    }`, {page:p, search:term || null});
+    if (id !== requestId) return;
+    page = p + 1;
+    const chars = d.Page.characters;
+    list.insertAdjacentHTML("beforeend", chars.map(c => `
+      <button onclick="detail(${c.id})" class="text-left bg-slate-800 rounded-xl overflow-hidden border border-transparent hover:border-blue-500">
+        <img src="${safe(c.image?.large)}" alt="${safe(c.name.full)}" class="w-full h-64 object-cover"
+          onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden')">
+        <div class="hidden h-64 bg-slate-700 flex items-center justify-center">No Image</div>
+        <div class="p-4 font-bold">${safe(c.name.full)}</div>
+      </button>`).join(""));
+    document.getElementById("status").textContent =
+      list.querySelectorAll("button").length + " karakter ditampilkan";
+    btn.classList.toggle("hidden", !d.Page.pageInfo.hasNextPage);
+    if (!list.querySelector("button")) document.getElementById("status").textContent = "Karakter tidak ditemukan.";
+  } catch (e) {
+    if (id === requestId) document.getElementById("status").textContent = "Gagal mengambil data API.";
+  } finally {
+    if (id === requestId) btn.disabled = false;
+  }
+}
+
+// 5. Fitur pencarian karakter
+document.getElementById("search").addEventListener("input", e => {
+  word = e.target.value.trim();
+  clearTimeout(timer);
+  timer = setTimeout(() => load(), 400);
+});
+
+// 6. Menampilkan detail karakter
+async function detail(id) {
+  const modal = document.getElementById("modal");
+  modal.classList.remove("hidden"); modal.classList.add("flex");
+  document.getElementById("detail").textContent = "Memuat detail...";
+  try {
+    const d = await api(`query($id:Int) {
+      Character(id:$id) {
+        name { full } image { large } description gender age
+        dateOfBirth { day month year }
+        media(perPage:5) { nodes { title { romaji english } } }
+      }
+    }`, {id});
+    const c = d.Character, b = c.dateOfBirth || {};
+    const birthday = [b.day,b.month,b.year].filter(Boolean).join("/");
+    document.getElementById("detail").innerHTML = `
+      <img src="${safe(c.image?.large)}" class="w-40 h-52 object-cover rounded-lg mx-auto mb-4">
+      <h2 class="text-xl text-purple-400 font-bold text-center">${safe(c.name.full)}</h2>
+      <p class="mt-4"><b>Gender:</b> ${safe(c.gender || "Tidak tersedia")}</p>
+      <p><b>Umur:</b> ${safe(c.age || "Tidak tersedia")}</p>
+      <p><b>Tanggal lahir:</b> ${safe(birthday || "Tidak tersedia")}</p>
+      <p class="mt-3"><b>Deskripsi:</b></p>
+      <div class="text-gray-300 leading-7 break-words">${formatDescription(c.description)}</div>
+      <p class="mt-3"><b>Anime/Manga:</b></p>
+      <ul class="list-disc pl-5 text-purple-300">
+        ${(c.media?.nodes || []).map(m => `<li>${safe(m.title.english || m.title.romaji)}</li>`).join("") || "<li>Belum tersedia</li>"}
+      </ul>`;
+  } catch (e) {
+    document.getElementById("detail").textContent = "Gagal memuat detail.";
+  }
+}
+
+// 7. Menutup detail karakter
+function closeDetail() {
+  const m = document.getElementById("modal");
+  m.classList.add("hidden"); m.classList.remove("flex");
+}
+
+load();
+</script>
+</body>
+</html>
